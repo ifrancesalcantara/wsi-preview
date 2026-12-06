@@ -1,0 +1,34 @@
+export { openSlide, type OpenOptions } from './open';
+export {
+  renderPreview,
+  renderImage,
+  renderAssociated,
+  pickPreviewLevel,
+  bitmapToBlob,
+  type PreviewOptions,
+  type PreviewResult,
+  type RenderOptions,
+} from './render';
+export { registerDecoder, decodeTile, decodeToRGBA, buildJpeg, lzwDecode, type TileDecoder } from './decode';
+export {
+  blobSource,
+  urlSource,
+  withBlockCache,
+  resolveSources,
+  isRandomAccessSource,
+  type RandomAccessSource,
+  type SlideInput,
+  type SlideSourceItem,
+  type UrlSourceOptions,
+} from './source';
+export { SlideError, isAbortError, type SlideErrorCode } from './errors';
+export type {
+  Codec,
+  EncodedTile,
+  Photometric,
+  Slide,
+  SlideFormat,
+  SlideLevel,
+  SlideMetadata,
+  TiledImage,
+} from './types';

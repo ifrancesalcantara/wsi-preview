@@ -1,0 +1,189 @@
+# wsi-preview
+
+Client-side previews of whole-slide pathology images. No server, no upload, no dependencies.
+
+Whole-slide images are pyramids: the same slide stored at several resolutions, cut into
+tiles, with an index of where every tile lives. `wsi-preview` reads that index and the
+tiles of the **top of the pyramid** (the level with the least detail) and nothing else.
+For a typical slide that is a few hundred kilobytes out of hundreds of megabytes or
+gigabytes, read straight from the `File` the user picked, or over HTTP Range requests
+from any static host.
+
+**[Live demo](https://ifrancesalcantara.github.io/wsi-preview/)** · synthetic slides generated in the browser, or drop your own files.
+
+![Demo: an SVS preview read from 220 KB of an 8.4 MB file](docs/demo.jpg)
+
+| Format | Files | Notes |
+| --- | --- | --- |
+| Aperio SVS | `.svs` | levels, thumbnail, label, macro, MPP / magnification |
+| Pyramidal TIFF / OME-TIFF | `.tif`, `.tiff`, `.ome.tif` | pyramids in the IFD chain or in SubIFDs; BigTIFF |
+| Hamamatsu NDPI | `.ndpi` | levels and macro; files under 4 GB |
+| Philips TIFF | `.tiff` | levels padded to whole tiles, sparse levels, macro |
+| Ventana BIF, Leica SCN | `.bif`, `.scn` | main image pyramid and label (no tile stitching / ROI metadata) |
+| DICOM WSI | one `.dcm` per level + label/overview/thumbnail | any order; TILED_FULL and TILED_SPARSE; huge ICC profiles are skipped, not read |
+
+All of the above are checked against real slides from the public
+[OpenSlide test data](https://openslide.cs.cmu.edu/download/openslide-testdata/)
+(Aperio, Generic TIFF, Hamamatsu, Philips, Ventana, Leica, and DICOM from Leica and
+Hamamatsu scanners) as well as synthetic files: `npm run test:real` reads them over
+HTTP Range, typically 0.4–2.5 MB out of 170–310 MB files.
+
+Tile codecs decoded out of the box: JPEG (with TIFF `JPEGTables` and RGB-encoded JPEG
+handled), deflate, LZW, uncompressed 8-bit. Anything else (JPEG 2000, HTJ2K, JPEG-LS…)
+can be plugged in with [`registerDecoder`](#custom-codecs).
+
+## Install
+
+```bash
+npm install wsi-preview
+```
+
+## React
+
+```tsx
+import { SlidePreview } from 'wsi-preview/react';
+
+<SlidePreview source={file} style={{ width: 320, height: 240 }} />
+```
+
+`source` accepts:
+
+- a `File` / `Blob`, a `FileList` or an array of files (DICOM: pass every instance);
+- a URL string (read with HTTP Range requests);
+- a custom [`RandomAccessSource`](#sources);
+- an **async function** resolving to any of the above. It receives an `AbortSignal`
+  that fires when the source changes or the component unmounts:
+
+```tsx
+const source = useCallback(
+  (signal: AbortSignal) => api.getSlideFiles(slideId, { signal }),
+  [slideId], // memoise: a new function identity starts a new load
+);
+
+<SlidePreview
+  source={source}
+  loadingFallback={<Spinner />}
+  errorFallback={(error) => <p>Could not preview: {error.message}</p>}
+  onLoad={({ slide, level }) => console.log(slide.format, level?.width)}
+/>
+```
+
+Reading is always asynchronous (even a local `File`), so the component always goes
+through `loading → ready | error`; `onStatusChange` reports it. Other props:
+`targetSize`, `maxPixels`, `fit`, `background`, `concurrency`, plus any `<div>` prop.
+
+## Without React
+
+```ts
+import { renderPreview, bitmapToBlob } from 'wsi-preview';
+
+const { bitmap, slide, level } = await renderPreview(input.files);
+canvas.getContext('2d').drawImage(bitmap, 0, 0);
+
+// e.g. a thumbnail to upload next to the slide
+const webp = await bitmapToBlob(bitmap, 'image/webp', 0.8);
+```
+
+Lower-level pieces, for when you want more than the preview:
+
+```ts
+import { openSlide, renderImage, renderAssociated } from 'wsi-preview';
+
+const slide = await openSlide(files);   // reads headers only
+slide.levels;                            // largest first: { width, height, tileWidth, downsample, readTile() }
+slide.associated;                        // { label, macro, thumbnail } when present
+slide.metadata;                          // { vendor, mpp, magnification, properties }
+
+const tile = await slide.levels[0].readTile(10, 4); // raw bytes of one tile
+const label = await renderAssociated(slide, 'label');
+```
+
+### Options
+
+| Option | Default | |
+| --- | --- | --- |
+| `targetSize` | `0` | Use the smallest level whose longest side is at least this many pixels. `0` = top of the pyramid. |
+| `maxPixels` | `4096²` | Refuse bigger images (a file without a pyramid would otherwise be decoded at full resolution). Falls back to the stored thumbnail when there is one. |
+| `concurrency` | `6` | Parallel tile reads and decodes. |
+| `background` | `#fff` | Fill behind missing tiles. |
+| `signal` | | `AbortSignal` to cancel. |
+
+### Sources
+
+```ts
+interface RandomAccessSource {
+  name: string;
+  size: number;
+  read(offset: number, length: number, signal?: AbortSignal): Promise<Uint8Array>;
+}
+```
+
+`blobSource(file)` and `urlSource(url, { headers, credentials })` are provided. For
+cross-origin URLs the server must allow the `Range` header and expose `Content-Range`.
+
+### Custom codecs
+
+```ts
+import { registerDecoder } from 'wsi-preview';
+
+registerDecoder('jpeg2000', async (tile) => {
+  const { width, height, rgba } = await myOpenJpegWasm.decode(tile.data);
+  return new ImageData(rgba, width, height);
+});
+```
+
+### Errors
+
+Everything thrown on purpose is a `SlideError` with a `code`: `NO_INPUT`,
+`UNSUPPORTED_FORMAT`, `UNSUPPORTED_CODEC`, `INVALID_FILE`, `PREVIEW_TOO_LARGE`,
+`SOURCE_ERROR`.
+
+## Synthetic slides
+
+`wsi-preview/synthetic` draws a procedural, H&E-looking slide in the browser and writes it
+both as an Aperio-style SVS and as a DICOM WSI file set. There is no patient data in it,
+so it is safe for demos, tests and bug reports.
+
+```ts
+import { generateSyntheticSlide } from 'wsi-preview/synthetic';
+
+const { svs, dicom } = await generateSyntheticSlide({ width: 12000, height: 9000 });
+```
+
+## Demo
+
+```bash
+npm install
+npm run dev          # http://localhost:5199
+npm run build:demo   # static site in demo-dist/
+```
+
+`.github/workflows/demo.yml` builds and publishes the demo to GitHub Pages on every push
+to `main`.
+
+## Development
+
+```bash
+npm test             # vitest (Node)
+npm run test:real    # real public slides over HTTP Range (needs network)
+npm run typecheck
+npm run build        # dist/ (ESM + .d.ts)
+python scripts/make-fixtures.py   # regenerate fixtures with tifffile + Pillow
+```
+
+Fixtures are written by independent libraries (tifffile, Pillow), and the synthetic
+writers are checked against tifffile and pydicom, so the reader is not only tested
+against itself.
+
+## Not yet
+
+- MIRAX (`.mrxs`), Philips iSyntax, Zeiss CZI (a clear `UNSUPPORTED_FORMAT` error for now).
+- NDPI files over 4 GB.
+- Philips padding is not cropped yet, so the slide sits in a corner of the top level.
+- 16-bit samples and multichannel fluorescence rendering.
+- Deep zoom. The tile API (`level.readTile`) is designed for it, so a viewer such as
+  OpenSeadragon can use it as a tile source without a tile server.
+
+## License
+
+MIT

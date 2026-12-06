@@ -1,0 +1,136 @@
+import { decodeTile } from './decode';
+import { SlideError } from './errors';
+import { openSlide } from './open';
+import type { SlideInput } from './source';
+import type { Slide, SlideLevel, TiledImage } from './types';
+
+export interface RenderOptions {
+  signal?: AbortSignal;
+  /** Parallel tile reads/decodes. Default 6. */
+  concurrency?: number;
+  /** Fill colour behind missing tiles. Default white (glass). */
+  background?: string;
+  /**
+   * Refuse to render images larger than this many pixels. Protects against files
+   * without a pyramid, whose only level is the full-resolution image. Default 4096².
+   */
+  maxPixels?: number;
+}
+
+export interface PreviewOptions extends RenderOptions {
+  /**
+   * Pick the smallest level whose longest side is at least this many pixels.
+   * Default 0: the top of the pyramid (smallest level, fewest bytes).
+   */
+  targetSize?: number;
+  /** When the smallest level is too large, fall back to the stored thumbnail. Default true. */
+  allowThumbnailFallback?: boolean;
+}
+
+export interface PreviewResult {
+  slide: Slide;
+  /** The level that was rendered, or undefined if the stored thumbnail was used. */
+  level?: SlideLevel;
+  bitmap: ImageBitmap;
+}
+
+const DEFAULT_MAX_PIXELS = 4096 * 4096;
+
+function isSlide(value: unknown): value is Slide {
+  return typeof value === 'object' && value !== null && 'levels' in value && 'associated' in value;
+}
+
+/** The pyramid level a preview should use. */
+export function pickPreviewLevel(slide: Slide, targetSize = 0): SlideLevel {
+  const levels = slide.levels;
+  for (let i = levels.length - 1; i >= 0; i--) {
+    if (Math.max(levels[i].width, levels[i].height) >= targetSize) return levels[i];
+  }
+  return levels[0];
+}
+
+function createCanvas(width: number, height: number): OffscreenCanvas | HTMLCanvasElement {
+  if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(width, height);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
+}
+
+async function pool<T>(items: T[], concurrency: number, task: (item: T) => Promise<void>) {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) await task(items[next++]);
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+}
+
+/** Reads every tile of an image and composes it into one bitmap. */
+export async function renderImage(image: TiledImage, options: RenderOptions = {}): Promise<ImageBitmap> {
+  const { signal, concurrency = 6, background = '#ffffff', maxPixels = DEFAULT_MAX_PIXELS } = options;
+  const { width, height } = image;
+  if (width * height > maxPixels) {
+    throw new SlideError(
+      'PREVIEW_TOO_LARGE',
+      `Image is ${width}×${height}px (over the ${maxPixels.toLocaleString('en')} px limit). ` +
+        'The file probably has no pyramid; raise `maxPixels` to render it anyway.',
+    );
+  }
+  const canvas = createCanvas(width, height);
+  const ctx = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null;
+  if (!ctx) throw new SlideError('UNSUPPORTED_CODEC', 'Canvas 2D is not available');
+  ctx.fillStyle = background;
+  ctx.fillRect(0, 0, width, height);
+
+  const cells: [number, number][] = [];
+  for (let row = 0; row < image.tilesDown; row++) {
+    for (let col = 0; col < image.tilesAcross; col++) cells.push([col, row]);
+  }
+  await pool(cells, concurrency, async ([col, row]) => {
+    signal?.throwIfAborted();
+    const tile = await image.readTile(col, row, signal);
+    if (!tile) return;
+    const bitmap = await decodeTile(tile, signal);
+    ctx.drawImage(bitmap, col * image.tileWidth, row * image.tileHeight);
+    bitmap.close();
+  });
+  signal?.throwIfAborted();
+  return 'transferToImageBitmap' in canvas ? canvas.transferToImageBitmap() : createImageBitmap(canvas);
+}
+
+/**
+ * Renders the preview of a slide: by default its top pyramid level, i.e. the one with
+ * the least detail, which is also the one that needs the fewest bytes.
+ */
+export async function renderPreview(input: SlideInput | Slide, options: PreviewOptions = {}): Promise<PreviewResult> {
+  const { targetSize = 0, allowThumbnailFallback = true, ...renderOptions } = options;
+  const slide = isSlide(input) ? input : await openSlide(input, { signal: options.signal });
+  const level = pickPreviewLevel(slide, targetSize);
+  try {
+    return { slide, level, bitmap: await renderImage(level, renderOptions) };
+  } catch (error) {
+    const thumbnail = slide.associated.thumbnail;
+    if (allowThumbnailFallback && thumbnail && error instanceof SlideError && error.code === 'PREVIEW_TOO_LARGE') {
+      return { slide, bitmap: await renderImage(thumbnail, renderOptions) };
+    }
+    throw error;
+  }
+}
+
+/** Renders an associated image ('label', 'macro', 'thumbnail'…). */
+export async function renderAssociated(slide: Slide, name: string, options: RenderOptions = {}): Promise<ImageBitmap> {
+  const image = slide.associated[name];
+  if (!image) throw new SlideError('INVALID_FILE', `The slide has no "${name}" image`);
+  return renderImage(image, options);
+}
+
+/** Encodes a bitmap (e.g. a preview) as PNG/JPEG/WebP, handy for upload thumbnails. */
+export async function bitmapToBlob(bitmap: ImageBitmap, type = 'image/webp', quality = 0.85): Promise<Blob> {
+  const canvas = createCanvas(bitmap.width, bitmap.height);
+  const ctx = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
+  ctx.drawImage(bitmap, 0, 0);
+  if ('convertToBlob' in canvas) return canvas.convertToBlob({ type, quality });
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Encoding failed'))), type, quality),
+  );
+}

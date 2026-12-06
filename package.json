@@ -1,0 +1,76 @@
+{
+  "name": "wsi-preview",
+  "version": "0.1.0",
+  "description": "Client-side previews of whole-slide pathology images (Aperio SVS, pyramidal/OME TIFF, DICOM WSI). No server required.",
+  "type": "module",
+  "license": "MIT",
+  "author": "ifrancesalcantara",
+  "homepage": "https://ifrancesalcantara.github.io/wsi-preview/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ifrancesalcantara/wsi-preview.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ifrancesalcantara/wsi-preview/issues"
+  },
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "import": "./dist/react.js"
+    },
+    "./synthetic": {
+      "types": "./dist/synthetic/index.d.ts",
+      "import": "./dist/synthetic.js"
+    }
+  },
+  "scripts": {
+    "dev": "vite --config vite.demo.config.ts",
+    "build": "vite build && tsc -p tsconfig.build.json",
+    "build:demo": "vite build --config vite.demo.config.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build",
+    "test:real": "WSI_REAL=1 vitest run test/real-slides.test.ts"
+  },
+  "keywords": [
+    "pathology",
+    "whole-slide-image",
+    "wsi",
+    "svs",
+    "aperio",
+    "dicom",
+    "tiff",
+    "thumbnail",
+    "preview",
+    "react"
+  ],
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}
