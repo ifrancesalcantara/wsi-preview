@@ -4,6 +4,7 @@ export {
   renderImage,
   renderAssociated,
   pickPreviewLevel,
+  DEFAULT_TARGET_SIZE,
   bitmapToBlob,
   type PreviewOptions,
   type PreviewResult,

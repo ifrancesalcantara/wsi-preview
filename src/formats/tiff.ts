@@ -308,6 +308,36 @@ function associatedName(info: ImageInfo): string | undefined {
   return undefined;
 }
 
+interface ScnImage {
+  /** IFD indices of the pyramid, largest first (first channel / focal plane only). */
+  ifds: number[];
+  /** Overview of the whole glass slide rather than a scanned tissue region. */
+  macro: boolean;
+}
+
+/** Parses the Leica SCN XML: one <image> per macro or tissue region, each with its own pyramid. */
+function parseScn(xml: string): ScnImage[] {
+  const attr = (tag: string, name: string) => Number(new RegExp(`\\b${name}="(-?\\d+)"`).exec(tag)?.[1] ?? NaN);
+  const collection = /<collection\b[^>]*>/.exec(xml)?.[0] ?? '';
+  const images: ScnImage[] = [];
+  for (const [, body] of xml.matchAll(/<image\b[^>]*>([\s\S]*?)<\/image>/g)) {
+    const view = /<view\b[^>]*>/.exec(body)?.[0] ?? '';
+    const byRes = new Map<number, number>();
+    for (const [dim] of body.matchAll(/<dimension\b[^>]*>/g)) {
+      if ((attr(dim, 'c') || 0) !== 0 || (attr(dim, 'z') || 0) !== 0) continue;
+      const r = attr(dim, 'r') || 0;
+      if (!byRes.has(r)) byRes.set(r, attr(dim, 'ifd'));
+    }
+    const ifds = [...byRes.entries()].sort((a, b) => a[0] - b[0]).map(([, ifd]) => ifd);
+    if (!ifds.length || ifds.some(Number.isNaN)) continue;
+    const macro =
+      attr(view, 'offsetX') === 0 && attr(view, 'offsetY') === 0 &&
+      attr(view, 'sizeX') === attr(collection, 'sizeX') && attr(view, 'sizeY') === attr(collection, 'sizeY');
+    images.push({ ifds, macro });
+  }
+  return images;
+}
+
 function parseAperio(description: string, metadata: SlideMetadata) {
   const [, ...pairs] = description.split('|');
   for (const pair of pairs) {
@@ -354,6 +384,29 @@ export async function openTiff(source: RandomAccessSource, head: Uint8Array, sig
   if (format === 'svs') {
     metadata.vendor = 'Aperio';
     parseAperio(first.description, metadata);
+  }
+
+  const scn = first.description.includes('<scn') ? parseScn(first.description) : [];
+  if (scn.some((image) => !image.macro)) {
+    // Leica SCN: several tissue regions, each a separate pyramid. Preview the largest one.
+    metadata.vendor ??= 'Leica';
+    const area = (image: ScnImage) => infos[image.ifds[0]].width * infos[image.ifds[0]].height;
+    const regions = scn.filter((image) => !image.macro && infos[image.ifds[0]]).sort((a, b) => area(b) - area(a));
+    const mainInfo = infos[regions[0].ifds[0]];
+    const associated: Record<string, TiledImage> = {};
+    for (const [i, image] of scn.filter((image) => image.macro).entries()) {
+      if (infos[image.ifds[0]]) associated[i === 0 ? 'macro' : `macro-${i + 1}`] = makeImage(reader, infos[image.ifds[0]]);
+    }
+    for (const [i, region] of regions.slice(1).entries()) {
+      // A preview-sized level of the region, not its full resolution.
+      const ifds = region.ifds.filter((ifd) => infos[ifd]);
+      const small = [...ifds].reverse().find((ifd) => Math.max(infos[ifd].width, infos[ifd].height) >= 512) ?? ifds[0];
+      associated[`region-${i + 2}`] = makeImage(reader, infos[small]);
+    }
+    const levels: SlideLevel[] = regions[0].ifds
+      .filter((ifd) => infos[ifd])
+      .map((ifd, index) => ({ ...makeImage(reader, infos[ifd]), index, downsample: mainInfo.width / infos[ifd].width }));
+    return { format: 'leica-scn', width: mainInfo.width, height: mainInfo.height, levels, associated, metadata, files: [source.name] };
   }
 
   // The main image is the first one, unless a bigger tiled image comes later

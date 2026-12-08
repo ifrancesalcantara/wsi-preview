@@ -65,7 +65,7 @@ describe('DICOM WSI', () => {
     ]);
     expect(Object.keys(slide.associated)).toEqual(['label']);
     expect(slide.metadata.mpp).toBeCloseTo(0.25);
-    expect(pickPreviewLevel(slide).width).toBe(75);
+    expect(pickPreviewLevel(slide, 0).width).toBe(75);
   });
 
   it('maps tiles to frames, with and without a basic offset table', async () => {

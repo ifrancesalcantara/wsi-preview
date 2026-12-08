@@ -63,7 +63,7 @@ function Associated({ result }: { result: PreviewResult }) {
 function App() {
   const [mode, setMode] = useState<Mode>('svs');
   const [userFiles, setUserFiles] = useState<File[]>([]);
-  const [targetSize, setTargetSize] = useState(0);
+  const [targetSize, setTargetSize] = useState(256);
   const [progress, setProgress] = useState<string>();
   const [result, setResult] = useState<PreviewResult>();
   const [stats, setStats] = useState<{ bytes: number; total: number; ms: number }>();
@@ -188,7 +188,8 @@ function App() {
             <label>
               Level:{' '}
               <select value={targetSize} onChange={(e) => setTargetSize(Number(e.target.value))}>
-                <option value={0}>top of pyramid (default)</option>
+                <option value={256}>≥ 256 px (default)</option>
+                <option value={0}>top of pyramid</option>
                 <option value={1000}>≥ 1000 px</option>
                 <option value={3000}>≥ 3000 px</option>
               </select>

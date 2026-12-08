@@ -42,7 +42,7 @@ export interface SlideLevel extends TiledImage {
   readonly downsample: number;
 }
 
-export type SlideFormat = 'svs' | 'ome-tiff' | 'ndpi' | 'philips-tiff' | 'tiff' | 'dicom';
+export type SlideFormat = 'svs' | 'ome-tiff' | 'ndpi' | 'philips-tiff' | 'leica-scn' | 'tiff' | 'dicom';
 
 export interface SlideMetadata {
   vendor?: string;

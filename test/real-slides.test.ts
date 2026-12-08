@@ -19,13 +19,15 @@ const CASES: Record<string, Expected> = {
   'Aperio/CMU-1.svs': { format: 'svs', levels: 3, preview: '2875x2057', associated: ['label', 'macro', 'thumbnail'], codec: 'jpeg/rgb' },
   'Aperio/CMU-1-Small-Region.svs': { format: 'svs', levels: 1, preview: '2220x2967', associated: ['label', 'macro', 'thumbnail'], codec: 'jpeg/rgb' },
   'Aperio/CMU-1-JP2K-33005.svs': { format: 'svs', levels: 3, preview: '2875x2055', associated: ['label', 'macro', 'thumbnail'], codec: 'jpeg2000/rgb' },
-  'Generic-TIFF/CMU-1.tiff': { format: 'tiff', levels: 9, preview: '179x128', associated: [], codec: 'jpeg/ycbcr' },
+  'Generic-TIFF/CMU-1.tiff': { format: 'tiff', levels: 9, preview: '359x257', associated: [], codec: 'jpeg/ycbcr' },
   'Hamamatsu/CMU-1.ndpi': { format: 'ndpi', levels: 4, preview: '800x596', associated: ['macro'], codec: 'jpeg/ycbcr' },
   'Hamamatsu/Hamamatsu-2.ndpi': { format: 'ndpi', levels: 6, preview: '960x1224', associated: ['macro'], codec: 'jpeg/ycbcr' },
   'Philips-TIFF/Philips-1.tiff': { format: 'philips-tiff', levels: 8, preview: '512x512', associated: [], codec: 'jpeg/ycbcr' },
   'Philips-TIFF/Philips-4.tiff': { format: 'philips-tiff', levels: 9, preview: '512x512', associated: ['macro'], codec: 'jpeg/ycbcr' },
-  'Ventana/Ventana-1.bif': { format: 'tiff', levels: 8, preview: '192x168', associated: ['image-1', 'label'], codec: 'jpeg/ycbcr' },
-  'Leica/Leica-1.scn': { format: 'tiff', levels: 5, preview: '144x150', associated: ['image-0', 'image-1', 'image-2'], codec: 'jpeg/ycbcr' },
+  'Ventana/Ventana-1.bif': { format: 'tiff', levels: 8, preview: '384x336', associated: ['image-1', 'label'], codec: 'jpeg/ycbcr' },
+  'Leica/Leica-1.scn': { format: 'leica-scn', levels: 5, preview: '576x600', associated: ['macro'], codec: 'jpeg/ycbcr' },
+  'Leica/Leica-3.scn': { format: 'leica-scn', levels: 6, preview: '607x414', associated: ['macro', 'region-2', 'region-3', 'region-4', 'region-5', 'region-6', 'region-7', 'region-8'], codec: 'jpeg/ycbcr' },
+  'Leica/Leica-Fluorescence-1.scn': { format: 'leica-scn', levels: 4, preview: '296x396', associated: ['macro', 'macro-2'], codec: 'jpeg/minisblack' },
 };
 
 async function firstTile(image: TiledImage) {

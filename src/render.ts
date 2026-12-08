@@ -20,7 +20,7 @@ export interface RenderOptions {
 export interface PreviewOptions extends RenderOptions {
   /**
    * Pick the smallest level whose longest side is at least this many pixels.
-   * Default 0: the top of the pyramid (smallest level, fewest bytes).
+   * Default 256: the top of the pyramid, unless that level is tinier. 0 = always the top.
    */
   targetSize?: number;
   /** When the smallest level is too large, fall back to the stored thumbnail. Default true. */
@@ -41,7 +41,13 @@ function isSlide(value: unknown): value is Slide {
 }
 
 /** The pyramid level a preview should use. */
-export function pickPreviewLevel(slide: Slide, targetSize = 0): SlideLevel {
+/**
+ * Default for `targetSize`: the top of the pyramid, unless it is a useless thumbnail-of-a-
+ * thumbnail (some Leica / Ventana pyramids end at 38 px).
+ */
+export const DEFAULT_TARGET_SIZE = 256;
+
+export function pickPreviewLevel(slide: Slide, targetSize = DEFAULT_TARGET_SIZE): SlideLevel {
   const levels = slide.levels;
   for (let i = levels.length - 1; i >= 0; i--) {
     if (Math.max(levels[i].width, levels[i].height) >= targetSize) return levels[i];
@@ -103,7 +109,7 @@ export async function renderImage(image: TiledImage, options: RenderOptions = {}
  * the least detail, which is also the one that needs the fewest bytes.
  */
 export async function renderPreview(input: SlideInput | Slide, options: PreviewOptions = {}): Promise<PreviewResult> {
-  const { targetSize = 0, allowThumbnailFallback = true, ...renderOptions } = options;
+  const { targetSize = DEFAULT_TARGET_SIZE, allowThumbnailFallback = true, ...renderOptions } = options;
   const slide = isSlide(input) ? input : await openSlide(input, { signal: options.signal });
   const level = pickPreviewLevel(slide, targetSize);
   try {

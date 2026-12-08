@@ -11,7 +11,7 @@ describe('TIFF reader (fixtures written by tifffile / Pillow)', () => {
       [320, 240, 2],
       [160, 120, 4],
     ]);
-    expect(pickPreviewLevel(slide).width).toBe(160);
+    expect(pickPreviewLevel(slide, 0).width).toBe(160);
     expect(pickPreviewLevel(slide, 300).width).toBe(320);
     expect(pickPreviewLevel(slide, 5000).width).toBe(640);
   });

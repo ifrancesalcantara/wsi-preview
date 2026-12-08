@@ -39,7 +39,7 @@ describe('SVS', () => {
     expect(slide.levels[1].downsample).toBe(4);
     expect(Object.keys(slide.associated).sort()).toEqual(['label', 'macro', 'thumbnail']);
     expect(slide.associated.thumbnail.width).toBe(128);
-    expect(pickPreviewLevel(slide).width).toBe(63);
+    expect(pickPreviewLevel(slide, 0).width).toBe(63);
   });
 
   it('returns raw tile bytes and null for empty tiles', async () => {

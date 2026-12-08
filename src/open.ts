@@ -14,7 +14,7 @@ const UNSUPPORTED_EXTENSIONS: Record<string, string> = {
   vmu: 'Hamamatsu VMU',
   isyntax: 'Philips iSyntax',
   czi: 'Zeiss CZI',
-  scn: 'Leica SCN',
+  vsi: 'Olympus VSI',
 };
 
 /**
@@ -23,6 +23,18 @@ const UNSUPPORTED_EXTENSIONS: Record<string, string> = {
  * every instance of the series (one per level, plus label/overview), in any order.
  */
 export async function openSlide(input: SlideInput, options: OpenOptions = {}): Promise<Slide> {
+  try {
+    return await open(input, options);
+  } catch (error) {
+    // Truncated or corrupt headers make the parsers read past their buffers.
+    if (error instanceof RangeError) {
+      throw new SlideError('INVALID_FILE', 'The file looks truncated or corrupt', { cause: error });
+    }
+    throw error;
+  }
+}
+
+async function open(input: SlideInput, options: OpenOptions): Promise<Slide> {
   const { signal } = options;
   const sources = (await resolveSources(input, signal)).map((s) => withBlockCache(s, 16 * 1024, 256));
   const sniffed = await Promise.all(
@@ -43,6 +55,9 @@ export async function openSlide(input: SlideInput, options: OpenOptions = {}): P
     const extension = source.name.split('.').pop()?.toLowerCase() ?? '';
     const format = UNSUPPORTED_EXTENSIONS[extension];
     if (format) throw new SlideError('UNSUPPORTED_FORMAT', `${format} is not supported yet`);
+    if (extension === 'zip') {
+      throw new SlideError('UNSUPPORTED_FORMAT', `${source.name} is a ZIP archive: unzip it and pass the slide file(s) inside`);
+    }
   }
   throw new SlideError(
     'UNSUPPORTED_FORMAT',

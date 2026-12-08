@@ -19,14 +19,17 @@ from any static host.
 | Pyramidal TIFF / OME-TIFF | `.tif`, `.tiff`, `.ome.tif` | pyramids in the IFD chain or in SubIFDs; BigTIFF |
 | Hamamatsu NDPI | `.ndpi` | levels and macro; files under 4 GB |
 | Philips TIFF | `.tiff` | levels padded to whole tiles, sparse levels, macro |
-| Ventana BIF, Leica SCN | `.bif`, `.scn` | main image pyramid and label (no tile stitching / ROI metadata) |
+| Ventana BIF | `.bif` | main image pyramid, label and thumbnail (no tile stitching / ROI metadata) |
+| Leica SCN | `.scn` | largest tissue region as the preview, other regions and the macro as extra images; fluorescence shows the first channel only |
+| Argos, Huron | `.avs`, `.tif` | as generic pyramidal TIFF |
 | DICOM WSI | one `.dcm` per level + label/overview/thumbnail | any order; TILED_FULL and TILED_SPARSE; huge ICC profiles are skipped, not read |
 
 All of the above are checked against real slides from the public
 [OpenSlide test data](https://openslide.cs.cmu.edu/download/openslide-testdata/)
-(Aperio, Generic TIFF, Hamamatsu, Philips, Ventana, Leica, and DICOM from Leica and
-Hamamatsu scanners) as well as synthetic files: `npm run test:real` reads them over
-HTTP Range, typically 0.4–2.5 MB out of 170–310 MB files.
+(Aperio, Argos, Generic TIFF, Hamamatsu, Huron, Philips, Ventana, Leica, and DICOM from
+Leica and Hamamatsu scanners; over 30 slides of up to 3.7 GB) as well as synthetic files:
+`npm run test:real` reads them over HTTP Range, typically under 1 MB per slide.
+Not supported: MIRAX, Olympus VSI, Trestle, Zeiss CZI, iSyntax, NDPI over 4 GB.
 
 Tile codecs decoded out of the box: JPEG (with TIFF `JPEGTables` and RGB-encoded JPEG
 handled), deflate, LZW, uncompressed 8-bit. Anything else (JPEG 2000, HTJ2K, JPEG-LS…)
@@ -102,7 +105,7 @@ const label = await renderAssociated(slide, 'label');
 
 | Option | Default | |
 | --- | --- | --- |
-| `targetSize` | `0` | Use the smallest level whose longest side is at least this many pixels. `0` = top of the pyramid. |
+| `targetSize` | `256` | Use the smallest level whose longest side is at least this many pixels. `0` = top of the pyramid, however small. |
 | `maxPixels` | `4096²` | Refuse bigger images (a file without a pyramid would otherwise be decoded at full resolution). Falls back to the stored thumbnail when there is one. |
 | `concurrency` | `6` | Parallel tile reads and decodes. |
 | `background` | `#fff` | Fill behind missing tiles. |
