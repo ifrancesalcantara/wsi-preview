@@ -290,7 +290,9 @@ function levelDownsample(main: ImageInfo, candidate: ImageInfo): number | undefi
   // Some vendors (Philips) pad every level to whole tiles: try the nearby powers of two.
   if (candidate.tiled && main.tiled) {
     const pad = (n: number, tile: number) => Math.ceil(n / tile) * tile;
-    for (const d of [2 ** Math.floor(Math.log2(ratio)), 2 ** Math.ceil(Math.log2(ratio))]) {
+    // Padding shrinks the apparent ratio, so the true downsample can be several powers above it.
+    for (let k = Math.floor(Math.log2(ratio)); k <= Math.ceil(Math.log2(ratio)) + 3; k++) {
+      const d = 2 ** k;
       if (pad(main.width / d, candidate.tileWidth) === candidate.width && pad(main.height / d, candidate.tileHeight) === candidate.height) {
         return d;
       }
@@ -313,7 +315,13 @@ interface ScnImage {
   ifds: number[];
   /** Overview of the whole glass slide rather than a scanned tissue region. */
   macro: boolean;
+  /** Fluorescence: IFD per channel, for each entry of `ifds`. Empty for brightfield. */
+  channels: number[][];
+  /** Display colour of each channel ('#rrggbb'). */
+  colors: string[];
 }
+
+const FALLBACK_CHANNEL_COLORS = ['#0000ff', '#00ff00', '#ff0000', '#ffff00', '#ff00ff', '#00ffff'];
 
 /** Parses the Leica SCN XML: one <image> per macro or tissue region, each with its own pyramid. */
 function parseScn(xml: string): ScnImage[] {
@@ -322,18 +330,33 @@ function parseScn(xml: string): ScnImage[] {
   const images: ScnImage[] = [];
   for (const [, body] of xml.matchAll(/<image\b[^>]*>([\s\S]*?)<\/image>/g)) {
     const view = /<view\b[^>]*>/.exec(body)?.[0] ?? '';
-    const byRes = new Map<number, number>();
+    const byRes = new Map<number, Map<number, number>>();
     for (const [dim] of body.matchAll(/<dimension\b[^>]*>/g)) {
-      if ((attr(dim, 'c') || 0) !== 0 || (attr(dim, 'z') || 0) !== 0) continue;
+      if ((attr(dim, 'z') || 0) !== 0) continue;
       const r = attr(dim, 'r') || 0;
-      if (!byRes.has(r)) byRes.set(r, attr(dim, 'ifd'));
+      const c = attr(dim, 'c') || 0;
+      if (!byRes.has(r)) byRes.set(r, new Map());
+      if (!byRes.get(r)!.has(c)) byRes.get(r)!.set(c, attr(dim, 'ifd'));
     }
-    const ifds = [...byRes.entries()].sort((a, b) => a[0] - b[0]).map(([, ifd]) => ifd);
+    const resolutions = [...byRes.entries()].sort((a, b) => a[0] - b[0]).map(([, byChannel]) => byChannel);
+    const ifds = resolutions.map((byChannel) => byChannel.get(0) ?? NaN);
     if (!ifds.length || ifds.some(Number.isNaN)) continue;
+    const channelCount = Math.max(...resolutions.map((byChannel) => byChannel.size));
+    const channels =
+      channelCount > 1
+        ? resolutions.map((byChannel) => [...byChannel.entries()].sort((a, b) => a[0] - b[0]).map(([, ifd]) => ifd))
+        : [];
+    const colors: string[] = [];
+    for (const [tag] of body.matchAll(/<channel\b[^>]*>/g)) {
+      const index = attr(tag, 'index');
+      const rgb = /\brgb="(#[0-9a-fA-F]{6})"/.exec(tag)?.[1];
+      if (index >= 0 && rgb) colors[index] = rgb;
+    }
+    for (let c = 0; c < channelCount; c++) colors[c] ??= FALLBACK_CHANNEL_COLORS[c % FALLBACK_CHANNEL_COLORS.length];
     const macro =
       attr(view, 'offsetX') === 0 && attr(view, 'offsetY') === 0 &&
       attr(view, 'sizeX') === attr(collection, 'sizeX') && attr(view, 'sizeY') === attr(collection, 'sizeY');
-    images.push({ ifds, macro });
+    images.push({ ifds, macro, channels, colors });
   }
   return images;
 }
@@ -403,9 +426,17 @@ export async function openTiff(source: RandomAccessSource, head: Uint8Array, sig
       const small = [...ifds].reverse().find((ifd) => Math.max(infos[ifd].width, infos[ifd].height) >= 512) ?? ifds[0];
       associated[`region-${i + 2}`] = makeImage(reader, infos[small]);
     }
-    const levels: SlideLevel[] = regions[0].ifds
-      .filter((ifd) => infos[ifd])
-      .map((ifd, index) => ({ ...makeImage(reader, infos[ifd]), index, downsample: mainInfo.width / infos[ifd].width }));
+    const region = regions[0];
+    const levels: SlideLevel[] = region.ifds
+      .map((ifd, r) => ({ ifd, r }))
+      .filter(({ ifd }) => infos[ifd])
+      .map(({ ifd, r }, index) => {
+        const channelIfds = region.channels[r]?.filter((c) => infos[c]) ?? [];
+        const channels = channelIfds.length > 1
+          ? channelIfds.map((c, i) => ({ image: makeImage(reader, infos[c]), color: region.colors[i] }))
+          : undefined;
+        return { ...makeImage(reader, infos[ifd]), index, downsample: mainInfo.width / infos[ifd].width, channels };
+      });
     return { format: 'leica-scn', width: mainInfo.width, height: mainInfo.height, levels, associated, metadata, files: [source.name] };
   }
 
@@ -463,8 +494,11 @@ export async function openTiff(source: RandomAccessSource, head: Uint8Array, sig
   }
 
   // Largest first, drop duplicates (NDPI focal planes, multi-channel OME planes).
-  levelInfos.sort((a, b) => b.width - a.width);
-  const unique = levelInfos.filter((info, i) => i === 0 || info.width !== levelInfos[i - 1].width);
+  const size = (info: ImageInfo) => downsamples.get(info) ?? main.width / info.width;
+  levelInfos.sort((a, b) => size(a) - size(b) || b.width - a.width);
+  const unique = levelInfos.filter(
+    (info, i) => i === 0 || (info.width !== levelInfos[i - 1].width || info.height !== levelInfos[i - 1].height) && size(info) !== size(levelInfos[i - 1]),
+  );
   const levels: SlideLevel[] = unique.map((info, index) => ({
     ...makeImage(reader, info),
     index,

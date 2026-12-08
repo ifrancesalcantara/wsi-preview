@@ -26,6 +26,7 @@ export { SlideError, isAbortError, type SlideErrorCode } from './errors';
 export type {
   Codec,
   EncodedTile,
+  ImageChannel,
   Photometric,
   Slide,
   SlideFormat,

@@ -20,14 +20,14 @@ from any static host.
 | Hamamatsu NDPI | `.ndpi` | levels and macro; files under 4 GB |
 | Philips TIFF | `.tiff` | levels padded to whole tiles, sparse levels, macro |
 | Ventana BIF | `.bif` | main image pyramid, label and thumbnail (no tile stitching / ROI metadata) |
-| Leica SCN | `.scn` | largest tissue region as the preview, other regions and the macro as extra images; fluorescence shows the first channel only |
+| Leica SCN | `.scn` | largest tissue region as the preview, other regions and the macro as extra images; fluorescence channels composited in their colours with auto-contrast |
 | Argos, Huron | `.avs`, `.tif` | as generic pyramidal TIFF |
 | DICOM WSI | one `.dcm` per level + label/overview/thumbnail | any order; TILED_FULL and TILED_SPARSE; huge ICC profiles are skipped, not read |
 
 All of the above are checked against real slides from the public
 [OpenSlide test data](https://openslide.cs.cmu.edu/download/openslide-testdata/)
 (Aperio, Argos, Generic TIFF, Hamamatsu, Huron, Philips, Ventana, Leica, and DICOM from
-Leica and Hamamatsu scanners; over 30 slides of up to 3.7 GB) as well as synthetic files:
+Leica, Hamamatsu and 3DHISTECH scanners; over 30 slides of up to 3.7 GB) as well as synthetic files:
 `npm run test:real` reads them over HTTP Range, typically under 1 MB per slide.
 Not supported: MIRAX, Olympus VSI, Trestle, Zeiss CZI, iSyntax, NDPI over 4 GB.
 
@@ -183,7 +183,7 @@ against itself.
 - MIRAX (`.mrxs`), Philips iSyntax, Zeiss CZI (a clear `UNSUPPORTED_FORMAT` error for now).
 - NDPI files over 4 GB.
 - Philips padding is not cropped yet, so the slide sits in a corner of the top level.
-- 16-bit samples and multichannel fluorescence rendering.
+- 16-bit samples, and fluorescence in formats other than Leica SCN.
 - Deep zoom. The tile API (`level.readTile`) is designed for it, so a viewer such as
   OpenSeadragon can use it as a tile source without a tile server.
 

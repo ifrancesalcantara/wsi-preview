@@ -71,6 +71,46 @@ async function pool<T>(items: T[], concurrency: number, task: (item: T) => Promi
   await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
 }
 
+/**
+ * Fluorescence channels are usually dim: map the 99.5th percentile of the channel to
+ * full brightness, as viewers do by default.
+ */
+function stretchContrast(ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D, width: number, height: number) {
+  const pixels = ctx.getImageData(0, 0, width, height);
+  const data = pixels.data;
+  const histogram = new Uint32Array(256);
+  for (let i = 0; i < data.length; i += 4) histogram[data[i]]++;
+  let high = 255;
+  for (let count = 0, limit = (data.length / 4) * 0.005; high > 0 && (count += histogram[high]) < limit; high--);
+  if (high <= 0 || high >= 255) return;
+  const scale = 255 / high;
+  for (let i = 0; i < data.length; i += 4) {
+    const v = Math.min(255, data[i] * scale);
+    data[i] = data[i + 1] = data[i + 2] = v;
+  }
+  ctx.putImageData(pixels, 0, 0);
+}
+
+async function drawTiles(
+  image: TiledImage,
+  ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D,
+  concurrency: number,
+  signal?: AbortSignal,
+) {
+  const cells: [number, number][] = [];
+  for (let row = 0; row < image.tilesDown; row++) {
+    for (let col = 0; col < image.tilesAcross; col++) cells.push([col, row]);
+  }
+  await pool(cells, concurrency, async ([col, row]) => {
+    signal?.throwIfAborted();
+    const tile = await image.readTile(col, row, signal);
+    if (!tile) return;
+    const bitmap = await decodeTile(tile, signal);
+    ctx.drawImage(bitmap, col * image.tileWidth, row * image.tileHeight);
+    bitmap.close();
+  });
+}
+
 /** Reads every tile of an image and composes it into one bitmap. */
 export async function renderImage(image: TiledImage, options: RenderOptions = {}): Promise<ImageBitmap> {
   const { signal, concurrency = 6, background = '#ffffff', maxPixels = DEFAULT_MAX_PIXELS } = options;
@@ -85,21 +125,29 @@ export async function renderImage(image: TiledImage, options: RenderOptions = {}
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null;
   if (!ctx) throw new SlideError('UNSUPPORTED_CODEC', 'Canvas 2D is not available');
-  ctx.fillStyle = background;
-  ctx.fillRect(0, 0, width, height);
-
-  const cells: [number, number][] = [];
-  for (let row = 0; row < image.tilesDown; row++) {
-    for (let col = 0; col < image.tilesAcross; col++) cells.push([col, row]);
+  if (image.channels?.length) {
+    // Fluorescence: tint each greyscale channel with its colour and add them on black.
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, width, height);
+    for (const { image: channel, color } of image.channels) {
+      const layer = await renderImage(channel, { ...options, background: '#000000' });
+      const tint = createCanvas(width, height);
+      const tctx = tint.getContext('2d') as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
+      tctx.drawImage(layer, 0, 0);
+      layer.close();
+      stretchContrast(tctx, width, height);
+      tctx.globalCompositeOperation = 'multiply';
+      tctx.fillStyle = color;
+      tctx.fillRect(0, 0, width, height);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.drawImage(tint, 0, 0);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  } else {
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, width, height);
+    await drawTiles(image, ctx, concurrency, signal);
   }
-  await pool(cells, concurrency, async ([col, row]) => {
-    signal?.throwIfAborted();
-    const tile = await image.readTile(col, row, signal);
-    if (!tile) return;
-    const bitmap = await decodeTile(tile, signal);
-    ctx.drawImage(bitmap, col * image.tileWidth, row * image.tileHeight);
-    bitmap.close();
-  });
   signal?.throwIfAborted();
   return 'transferToImageBitmap' in canvas ? canvas.transferToImageBitmap() : createImageBitmap(canvas);
 }

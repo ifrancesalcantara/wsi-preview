@@ -33,6 +33,17 @@ export interface TiledImage {
   readonly tilesDown: number;
   /** Raw tile bytes, or null when the tile is absent (sparse / empty tiles). */
   readTile(col: number, row: number, signal?: AbortSignal): Promise<EncodedTile | null>;
+  /**
+   * Fluorescence: the separate greyscale channels (same size and tiling as this image)
+   * and the colour to display each with. Renderers add them up instead of using `readTile`.
+   */
+  readonly channels?: readonly ImageChannel[];
+}
+
+export interface ImageChannel {
+  image: TiledImage;
+  /** CSS colour, e.g. '#00ff00'. */
+  color: string;
 }
 
 export interface SlideLevel extends TiledImage {
