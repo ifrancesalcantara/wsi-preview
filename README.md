@@ -126,12 +126,36 @@ cross-origin URLs the server must allow the `Range` header and expose `Content-R
 
 ### Custom codecs
 
+A decoder gets the raw tile (`tile.data`, plus its size and photometric) and returns an
+`ImageData` or `ImageBitmap`. For example, JPEG 2000 with OpenJPEG compiled to
+WebAssembly ([`@cornerstonejs/codec-openjpeg`](https://www.npmjs.com/package/@cornerstonejs/codec-openjpeg),
+about 2 MB, so it is not bundled). Tested with the JPEG 2000 DICOM WSI of the OpenSlide test data:
+
 ```ts
 import { registerDecoder } from 'wsi-preview';
+import OpenJPEGWASM from '@cornerstonejs/codec-openjpeg/decodewasmjs';
+import wasmUrl from '@cornerstonejs/codec-openjpeg/decodewasm?url'; // Vite
+
+const openjpeg = await OpenJPEGWASM({ locateFile: () => wasmUrl });
 
 registerDecoder('jpeg2000', async (tile) => {
-  const { width, height, rgba } = await myOpenJpegWasm.decode(tile.data);
-  return new ImageData(rgba, width, height);
+  const decoder = new openjpeg.J2KDecoder();
+  try {
+    decoder.getEncodedBuffer(tile.data.length).set(tile.data);
+    decoder.decode();
+    const { width, height, componentCount: n } = decoder.getFrameInfo();
+    const pixels = decoder.getDecodedBuffer();
+    const rgba = new ImageData(width, height);
+    for (let i = 0; i < width * height; i++) {
+      rgba.data[i * 4] = pixels[i * n];
+      rgba.data[i * 4 + 1] = pixels[i * n + (n > 1 ? 1 : 0)];
+      rgba.data[i * 4 + 2] = pixels[i * n + (n > 1 ? 2 : 0)];
+      rgba.data[i * 4 + 3] = 255;
+    }
+    return rgba;
+  } finally {
+    decoder.delete();
+  }
 });
 ```
 
