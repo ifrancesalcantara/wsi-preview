@@ -10,6 +10,7 @@ export default defineConfig({
         index: 'src/index.ts',
         react: 'src/react.tsx',
         openseadragon: 'src/openseadragon.ts',
+        worker: 'src/worker/index.ts',
         synthetic: 'src/synthetic/index.ts',
       },
       formats: ['es'],

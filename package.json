@@ -33,6 +33,10 @@
       "types": "./dist/openseadragon.d.ts",
       "import": "./dist/openseadragon.js"
     },
+    "./worker": {
+      "types": "./dist/worker/index.d.ts",
+      "import": "./dist/worker.js"
+    },
     "./synthetic": {
       "types": "./dist/synthetic/index.d.ts",
       "import": "./dist/synthetic.js"

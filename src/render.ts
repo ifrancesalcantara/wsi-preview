@@ -183,7 +183,16 @@ export async function renderPreview(input: SlideInput | Slide, options: PreviewO
   const slide = isSlide(input) ? input : await openSlide(input, { signal: options.signal });
   const level = pickPreviewLevel(slide, targetSize);
   try {
-    return { slide, level, bitmap: await renderImage(level, renderOptions) };
+    let bitmap = await renderImage(level, renderOptions);
+    // Some levels are padded to whole tiles (Philips): keep only the part that is the slide.
+    const width = Math.min(bitmap.width, Math.max(1, Math.round(slide.width / level.downsample)));
+    const height = Math.min(bitmap.height, Math.max(1, Math.round(slide.height / level.downsample)));
+    if (width < bitmap.width - 1 || height < bitmap.height - 1) {
+      const cropped = await createImageBitmap(bitmap, 0, 0, width, height);
+      bitmap.close();
+      bitmap = cropped;
+    }
+    return { slide, level, bitmap };
   } catch (error) {
     const thumbnail = slide.associated.thumbnail;
     if (allowThumbnailFallback && thumbnail && error instanceof SlideError && error.code === 'PREVIEW_TOO_LARGE') {

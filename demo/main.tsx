@@ -2,10 +2,11 @@ import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'r
 import { createRoot } from 'react-dom/client';
 import { blobSource, renderAssociated, type PreviewResult, type RandomAccessSource, type Slide } from '../src';
 import { createTileSource } from '../src/openseadragon';
+import { UploadCheck } from './upload';
 import { SlidePreview } from '../src/react';
 import { generateSyntheticSlide, type SyntheticSlide } from '../src/synthetic';
 
-type Mode = 'svs' | 'dicom' | 'files';
+type Mode = 'svs' | 'dicom' | 'files' | 'upload';
 
 const formatBytes = (n: number) =>
   n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`;
@@ -175,6 +176,7 @@ function App() {
             ['svs', 'Synthetic SVS'],
             ['dicom', 'Synthetic DICOM WSI (5 files)'],
             ['files', 'Your files'],
+            ['upload', 'Check before upload'],
           ] as const
         ).map(([value, label]) => (
           <button key={value} aria-pressed={mode === value} onClick={() => { setMode(value); setResult(undefined); setStats(undefined); setError(undefined); setZoom(false); }}>
@@ -183,6 +185,15 @@ function App() {
         ))}
       </div>
 
+      {mode === 'upload' ? (
+        <UploadCheck
+          synthetic={async () => {
+            synthetic ??= generateSyntheticSlide();
+            const slide = await synthetic;
+            return [slide.svs, ...slide.dicom];
+          }}
+        />
+      ) : (
       <div className="layout">
         <section className="stage">
           {showDrop ? (
@@ -315,6 +326,8 @@ function App() {
           )}
         </aside>
       </div>
+
+      )}
 
       <footer>
         Supports Aperio SVS, pyramidal and OME-TIFF, NDPI and DICOM WSI with JPEG, deflate, LZW or uncompressed tiles.

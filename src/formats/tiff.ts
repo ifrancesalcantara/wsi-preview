@@ -31,6 +31,8 @@ const enum Tag {
   TileByteCounts = 325,
   SubIFDs = 330,
   JPEGTables = 347,
+  XResolution = 282,
+  ResolutionUnit = 296,
   NdpiFormatFlag = 65420,
   NdpiSourceLens = 65421,
   NdpiMcuStarts = 65426,
@@ -658,6 +660,15 @@ export async function openTiff(source: RandomAccessSource, head: Uint8Array, sig
     } else if (!subIfdEntry) {
       associated[`image-${info.ifd.index}`] = makeImage(reader, info);
     }
+  }
+
+  if (!metadata.mpp) {
+    // Plain TIFF resolution tags (NDPI and others): pixels per centimetre or per inch.
+    const resolution = main.ifd.entries.get(Tag.XResolution)?.values?.[0];
+    const unit = main.ifd.entries.get(Tag.ResolutionUnit)?.values?.[0] ?? 2;
+    const mpp = resolution && (unit === 3 ? 1e4 / resolution : unit === 2 ? 25400 / resolution : undefined);
+    // Ignore the 72/96 dpi defaults of generic writers: slides are well under 20 µm/px.
+    if (mpp && mpp > 0.05 && mpp < 20) metadata.mpp = mpp;
   }
 
   // Largest first, drop duplicates (NDPI focal planes, multi-channel OME planes).

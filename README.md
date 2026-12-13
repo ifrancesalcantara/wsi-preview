@@ -102,6 +102,36 @@ const tile = await slide.levels[0].readTile(10, 4); // raw bytes of one tile
 const label = await renderAssociated(slide, 'label');
 ```
 
+## Upload screens: check slides before they are sent
+
+`wsi-preview/worker` is made for the "upload your slides" step of a web app. Drop in any
+number of files and, for each slide, get its preview, its label and macro photos and a
+plain summary, all rendered in Web Workers so the page stays responsive:
+
+```ts
+import { createPreviewPool, groupSlideFiles } from 'wsi-preview/worker';
+
+const pool = createPreviewPool(); // 2 workers; falls back to the main thread if unavailable
+
+for (const files of groupSlideFiles(input.files)) {   // DICOM instances grouped per folder
+  const { summary, bitmap, associated, previewError } = await pool.check(files);
+  summary;            // { format, width, height, mpp, physicalSize (mm), levels, hasLabel, hasMacro, … }
+  bitmap;             // the preview (ImageBitmap), unless previewError says why not
+  associated.label;   // the label photo: show it so people spot patient names before uploading
+}
+```
+
+- `check` only rejects when the file cannot be opened as a slide. If the preview fails
+  (e.g. JPEG 2000 with no decoder) you still get the summary, label and macro.
+- Calls are queued (`concurrency` per worker) and accept an `AbortSignal`.
+- Labels and macros often carry case numbers or patient names. To strip them from the
+  files themselves before upload, see [wsi-anon](https://gitlab.com/empaia/integration/wsi-anon)
+  (EMPAIA, MIT), which also runs in the browser.
+- The bundled worker is inlined as a `blob:` URL. With a strict CSP, or to use custom
+  decoders inside the worker, start your own: a module that calls `registerDecoder(…)` and
+  then `servePreviews()`, passed as `createPreviewPool({ createWorker: () => new Worker(…) })`.
+- `summarizeSlide(slide)` and `groupSlideFiles(files)` are also exported from the main entry.
+
 ## Deep zoom with OpenSeadragon
 
 `wsi-preview/openseadragon` turns an opened slide into an [OpenSeadragon](https://openseadragon.github.io/)

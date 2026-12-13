@@ -80,3 +80,21 @@ tr.used td { color: var(--accent); font-weight: 650; }
 @media (prefers-color-scheme: dark) { .error { color: #ff8a7a; } }
 footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
 footer a { color: var(--accent); }
+.drop.small { height: auto; min-height: 150px; }
+button.link { font: inherit; background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; }
+.upload .controls label { display: inline-flex; gap: 6px; align-items: center; }
+.checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; margin-top: 14px; }
+.check { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; display: grid; grid-template-rows: 190px auto; }
+.check.error { border-color: #c0392b; }
+.check-preview { background: var(--glass); display: grid; place-items: center; padding: 8px; text-align: center; }
+.check-preview canvas { max-width: 100%; max-height: 174px; }
+.check-body { padding: 12px 14px; display: grid; gap: 8px; align-content: start; }
+.check-body h3 { margin: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.check-body dl { font-size: 13px; }
+.check-assoc { display: flex; gap: 8px; }
+.check-assoc figure { margin: 0; font-size: 12px; color: var(--muted); }
+.check-assoc canvas { display: block; max-height: 80px; max-width: 140px; border-radius: 4px; border: 1px solid var(--line); transition: filter .2s; }
+.check-assoc.blurred canvas { filter: blur(6px); }
+.check-assoc.blurred canvas:hover { filter: none; }
+.warn { margin: 0; font-size: 13px; color: #9a6700; }
+@media (prefers-color-scheme: dark) { .warn { color: #e3b341; } }

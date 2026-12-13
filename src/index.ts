@@ -22,6 +22,8 @@ export {
   type SlideSourceItem,
   type UrlSourceOptions,
 } from './source';
+export { summarizeSlide, type SlideSummary } from './summary';
+export { groupSlideFiles } from './files';
 export { SlideError, isAbortError, type SlideErrorCode } from './errors';
 export type {
   Codec,
