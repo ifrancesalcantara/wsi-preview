@@ -55,7 +55,8 @@ export function pickPreviewLevel(slide: Slide, targetSize = DEFAULT_TARGET_SIZE)
   return levels[0];
 }
 
-function createCanvas(width: number, height: number): OffscreenCanvas | HTMLCanvasElement {
+/** @internal */
+export function createCanvas(width: number, height: number): OffscreenCanvas | HTMLCanvasElement {
   if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(width, height);
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -71,29 +72,57 @@ async function pool<T>(items: T[], concurrency: number, task: (item: T) => Promi
   await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
 }
 
+type Context2D = OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
+
 /**
- * Fluorescence channels are usually dim: map the 99.5th percentile of the channel to
- * full brightness, as viewers do by default.
+ * Fluorescence channels are usually dim: the gain that maps the 99.5th percentile of a
+ * greyscale channel to full brightness, as viewers do by default. 1 = leave as is.
+ * @internal
  */
-function stretchContrast(ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D, width: number, height: number) {
-  const pixels = ctx.getImageData(0, 0, width, height);
-  const data = pixels.data;
+export function channelGain(ctx: Context2D, width: number, height: number): number {
+  const data = ctx.getImageData(0, 0, width, height).data;
   const histogram = new Uint32Array(256);
   for (let i = 0; i < data.length; i += 4) histogram[data[i]]++;
   let high = 255;
   for (let count = 0, limit = (data.length / 4) * 0.005; high > 0 && (count += histogram[high]) < limit; high--);
-  if (high <= 0 || high >= 255) return;
-  const scale = 255 / high;
-  for (let i = 0; i < data.length; i += 4) {
-    const v = Math.min(255, data[i] * scale);
-    data[i] = data[i + 1] = data[i + 2] = v;
+  return high <= 0 || high >= 255 ? 1 : 255 / high;
+}
+
+/**
+ * Draws greyscale channel layers on black: each is brightened by its gain, tinted with its
+ * colour and added to the others.
+ * @internal
+ */
+export function composeChannels(
+  ctx: Context2D,
+  width: number,
+  height: number,
+  layers: { bitmap: CanvasImageSource; color: string; gain: number }[],
+) {
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, width, height);
+  for (const { bitmap, color, gain } of layers) {
+    const tint = createCanvas(width, height);
+    const tctx = tint.getContext('2d') as Context2D;
+    tctx.drawImage(bitmap, 0, 0);
+    if (gain !== 1) {
+      const pixels = tctx.getImageData(0, 0, width, height);
+      const data = pixels.data;
+      for (let i = 0; i < data.length; i += 4) data[i] = data[i + 1] = data[i + 2] = Math.min(255, data[i] * gain);
+      tctx.putImageData(pixels, 0, 0);
+    }
+    tctx.globalCompositeOperation = 'multiply';
+    tctx.fillStyle = color;
+    tctx.fillRect(0, 0, width, height);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.drawImage(tint, 0, 0);
   }
-  ctx.putImageData(pixels, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
 }
 
 async function drawTiles(
   image: TiledImage,
-  ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D,
+  ctx: Context2D,
   concurrency: number,
   signal?: AbortSignal,
 ) {
@@ -123,26 +152,19 @@ export async function renderImage(image: TiledImage, options: RenderOptions = {}
     );
   }
   const canvas = createCanvas(width, height);
-  const ctx = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null;
+  const ctx = canvas.getContext('2d') as Context2D | null;
   if (!ctx) throw new SlideError('UNSUPPORTED_CODEC', 'Canvas 2D is not available');
   if (image.channels?.length) {
     // Fluorescence: tint each greyscale channel with its colour and add them on black.
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(0, 0, width, height);
+    const layers = [];
     for (const { image: channel, color } of image.channels) {
-      const layer = await renderImage(channel, { ...options, background: '#000000' });
-      const tint = createCanvas(width, height);
-      const tctx = tint.getContext('2d') as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
-      tctx.drawImage(layer, 0, 0);
-      layer.close();
-      stretchContrast(tctx, width, height);
-      tctx.globalCompositeOperation = 'multiply';
-      tctx.fillStyle = color;
-      tctx.fillRect(0, 0, width, height);
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.drawImage(tint, 0, 0);
+      const bitmap = await renderImage(channel, { ...options, background: '#000000' });
+      const lctx = createCanvas(width, height).getContext('2d') as Context2D;
+      lctx.drawImage(bitmap, 0, 0);
+      layers.push({ bitmap, color, gain: channelGain(lctx, width, height) });
     }
-    ctx.globalCompositeOperation = 'source-over';
+    composeChannels(ctx, width, height, layers);
+    for (const layer of layers) layer.bitmap.close();
   } else {
     ctx.fillStyle = background;
     ctx.fillRect(0, 0, width, height);

@@ -1,6 +1,7 @@
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { blobSource, renderAssociated, type PreviewResult, type RandomAccessSource } from '../src';
+import { blobSource, renderAssociated, type PreviewResult, type RandomAccessSource, type Slide } from '../src';
+import { createTileSource } from '../src/openseadragon';
 import { SlidePreview } from '../src/react';
 import { generateSyntheticSlide, type SyntheticSlide } from '../src/synthetic';
 
@@ -60,6 +61,34 @@ function Associated({ result }: { result: PreviewResult }) {
   );
 }
 
+/** Deep zoom over the same slide object: tiles come straight from the file, no server. */
+function ZoomViewer({ slide }: { slide: Slide }) {
+  const element = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let viewer: { destroy(): void } | undefined;
+    let cancelled = false;
+    // Loaded on demand: the preview itself does not need OpenSeadragon.
+    import('openseadragon').then(({ default: OpenSeadragon }) => {
+      if (cancelled) return;
+      viewer = OpenSeadragon({
+        element: element.current!,
+        tileSources: [createTileSource(OpenSeadragon, slide)],
+        showNavigationControl: false,
+        showNavigator: true,
+        navigatorPosition: 'BOTTOM_RIGHT',
+        maxZoomPixelRatio: 2,
+        visibilityRatio: 0.5,
+        crossOriginPolicy: false,
+      });
+    });
+    return () => {
+      cancelled = true;
+      viewer?.destroy();
+    };
+  }, [slide]);
+  return <div ref={element} className="viewer zoom" />;
+}
+
 function App() {
   const [mode, setMode] = useState<Mode>('svs');
   const [userFiles, setUserFiles] = useState<File[]>([]);
@@ -70,6 +99,7 @@ function App() {
   const [error, setError] = useState<string>();
   const [downloads, setDownloads] = useState<{ name: string; url: string }[]>([]);
   const [dragOver, setDragOver] = useState(false);
+  const [zoom, setZoom] = useState(false);
   const counter = useRef({ bytes: 0, total: 0, start: 0 });
 
   // An async source: the component shows its loading state while this resolves.
@@ -110,6 +140,13 @@ function App() {
     setError(e.message);
   }, []);
 
+  // While zooming, keep the byte counter moving: every tile in view is another Range read.
+  useEffect(() => {
+    if (!zoom) return;
+    const timer = setInterval(() => setStats((s) => (s ? { ...s, bytes: counter.current.bytes } : s)), 400);
+    return () => clearInterval(timer);
+  }, [zoom]);
+
   const pickFiles = (list: FileList | null) => {
     if (!list?.length) return;
     setUserFiles(Array.from(list));
@@ -140,7 +177,7 @@ function App() {
             ['files', 'Your files'],
           ] as const
         ).map(([value, label]) => (
-          <button key={value} aria-pressed={mode === value} onClick={() => { setMode(value); setResult(undefined); setStats(undefined); setError(undefined); }}>
+          <button key={value} aria-pressed={mode === value} onClick={() => { setMode(value); setResult(undefined); setStats(undefined); setError(undefined); setZoom(false); }}>
             {label}
           </button>
         ))}
@@ -174,6 +211,8 @@ function App() {
               </span>
             </div>
           ) : (
+            <div className="frame">
+            {zoom && result && <ZoomViewer slide={result.slide} />}
             <SlidePreview
               className="viewer"
               source={source}
@@ -182,10 +221,20 @@ function App() {
               onError={onError}
               loadingFallback={progress ?? 'Reading the top of the pyramid…'}
               errorFallback={(e) => <span className="error">{e.message}</span>}
+              hidden={zoom && !!result}
+              onClick={() => result && setZoom(true)}
+              title={result ? 'Click to zoom' : undefined}
+              style={{ cursor: result ? 'zoom-in' : undefined }}
             />
+            </div>
           )}
           <div className="controls">
-            <label>
+            {result && (
+              <button className="primary" onClick={() => setZoom(!zoom)}>
+                {zoom ? 'Back to the preview' : 'Deep zoom'}
+              </button>
+            )}
+            <label hidden={zoom}>
               Level:{' '}
               <select value={targetSize} onChange={(e) => setTargetSize(Number(e.target.value))}>
                 <option value={256}>≥ 256 px (default)</option>
@@ -195,7 +244,7 @@ function App() {
               </select>
             </label>
             {mode === 'files' && userFiles.length > 0 && (
-              <button onClick={() => { setUserFiles([]); setResult(undefined); setStats(undefined); }}>Choose other files</button>
+              <button onClick={() => { setUserFiles([]); setResult(undefined); setStats(undefined); setZoom(false); }}>Choose other files</button>
             )}
           </div>
         </section>

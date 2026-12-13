@@ -41,6 +41,13 @@ header p { margin: 6px 0 0; color: var(--muted); max-width: 70ch; }
   background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px;
 }
 .viewer { height: min(62vh, 560px); background: var(--glass); border-radius: 8px; color: var(--muted); }
+.frame { position: relative; }
+.zoom { cursor: grab; overflow: hidden; }
+.controls button {
+  font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+  padding: 4px 12px; border-radius: 6px; cursor: pointer;
+}
+.controls button.primary { background: var(--accent); border-color: var(--accent); color: var(--panel); }
 .drop {
   height: min(62vh, 560px); border: 2px dashed var(--line); border-radius: 8px; display: grid;
   place-content: center; text-align: center; gap: 10px; color: var(--muted); padding: 20px;

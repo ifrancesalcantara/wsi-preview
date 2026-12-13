@@ -33,6 +33,7 @@ const enum Tag {
   JPEGTables = 347,
   NdpiFormatFlag = 65420,
   NdpiSourceLens = 65421,
+  NdpiMcuStarts = 65426,
 }
 
 interface Entry {
@@ -201,6 +202,165 @@ interface ImageInfo {
   tileHeight: number;
   description: string;
   subfileType: number;
+  /** NDPI: a single-strip JPEG cut into tiles at its restart markers. */
+  ndpi?: NdpiJpeg;
+}
+
+/**
+ * NDPI stores each level as one huge JPEG with a restart marker every `interval` MCUs,
+ * exactly once per `across`-th of an MCU row, plus a table of where every restart interval
+ * starts (McuStarts). Tiles are cut from it as standalone JPEGs: the original header with
+ * the size patched, then the chosen intervals, renumbered restart markers in between.
+ */
+interface NdpiJpeg {
+  /** JPEG bytes up to the start of the entropy-coded data (SOI…SOS). */
+  header: Uint8Array;
+  /** Offset of the SOF marker in `header`. */
+  sof: number;
+  stripOffset: number;
+  stripLength: number;
+  starts: Entry;
+  mcuWidth: number;
+  mcuHeight: number;
+  /** Width of a restart interval in pixels. */
+  intervalWidth: number;
+  /** Restart intervals per MCU row, and MCU rows. */
+  across: number;
+  rows: number;
+  /** Restart intervals per tile, horizontally and vertically. */
+  columnsPerTile: number;
+  rowsPerTile: number;
+}
+
+/** Tile size NDPI levels are cut into (roughly; it is rounded to whole restart intervals). */
+const NDPI_TILE_WIDTH = 1024;
+const NDPI_TILE_HEIGHT = 512;
+
+async function describeNdpi(reader: TiffReader, ifd: Ifd, width: number, height: number, signal?: AbortSignal): Promise<NdpiJpeg | undefined> {
+  const e = ifd.entries;
+  const starts = e.get(Tag.NdpiMcuStarts);
+  const offsets = e.get(Tag.StripOffsets);
+  const lengths = e.get(Tag.StripByteCounts);
+  if (!starts || !offsets || !lengths || offsets.count !== 1 || first(e.get(Tag.Compression), 1) !== 7) return undefined;
+  const stripOffset = await reader.valueAt(offsets, 0, signal);
+  const stripLength = await reader.valueAt(lengths, 0, signal);
+  const headerLength = await reader.valueAt(starts, 0, signal);
+  if (!headerLength || headerLength > 64 * 1024 || headerLength >= stripLength) return undefined;
+  const header = await reader.source.read(stripOffset, headerLength, signal);
+  let pos = 2;
+  let sof = -1;
+  let interval = 0;
+  let maxH = 1;
+  let maxV = 1;
+  while (pos + 4 <= header.length && header[pos] === 0xff) {
+    const marker = header[pos + 1];
+    const length = (header[pos + 2] << 8) | header[pos + 3];
+    if (marker === 0xc0 || marker === 0xc1) {
+      sof = pos;
+      for (let c = 0; c < header[pos + 9]; c++) {
+        const sampling = header[pos + 11 + c * 3];
+        maxH = Math.max(maxH, sampling >> 4);
+        maxV = Math.max(maxV, sampling & 15);
+      }
+    }
+    if (marker === 0xdd) interval = (header[pos + 4] << 8) | header[pos + 5];
+    if (marker === 0xda) break;
+    pos += 2 + length;
+  }
+  const mcuWidth = 8 * maxH;
+  const mcuHeight = 8 * maxV;
+  const mcusAcross = Math.ceil(width / mcuWidth);
+  const rows = Math.ceil(height / mcuHeight);
+  if (sof < 0 || !interval || mcusAcross % interval) return undefined;
+  const across = mcusAcross / interval;
+  if (across * rows !== starts.count) return undefined;
+  const intervalWidth = interval * mcuWidth;
+  return {
+    header,
+    sof,
+    stripOffset,
+    stripLength,
+    starts,
+    mcuWidth,
+    mcuHeight,
+    intervalWidth,
+    across,
+    rows,
+    columnsPerTile: Math.min(across, Math.max(1, Math.floor(NDPI_TILE_WIDTH / intervalWidth))),
+    rowsPerTile: Math.min(rows, Math.max(1, Math.round(NDPI_TILE_HEIGHT / mcuHeight))),
+  };
+}
+
+/** Restart-interval tiles of an NDPI level. Reads whole bands of rows (one request) and caches a few. */
+function makeNdpiImage(reader: TiffReader, jpeg: NdpiJpeg, base: Omit<EncodedTile, 'data' | 'width' | 'height'>, width: number, height: number): TiledImage {
+  const { across, rows, columnsPerTile, rowsPerTile, intervalWidth, mcuHeight, starts, stripOffset, stripLength } = jpeg;
+  const count = across * rows;
+  const bands = new Map<number, Promise<{ table: number[]; data: Uint8Array; base: number }>>();
+  const band = (row: number, signal?: AbortSignal) => {
+    let cached = bands.get(row);
+    if (!cached) {
+      cached = (async () => {
+        const firstIndex = row * rowsPerTile * across;
+        const lastIndex = Math.min(count, (row + 1) * rowsPerTile * across); // exclusive
+        const size = TYPE_SIZE[starts.type];
+        const raw = await reader.source.read(starts.valueOffset + firstIndex * size, (lastIndex - firstIndex) * size, signal);
+        const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+        const table = Array.from({ length: lastIndex - firstIndex }, (_, i) => reader.readNumber(view, i * size, starts.type));
+        table.push(lastIndex < count ? await reader.valueAt(starts, lastIndex, signal) : stripLength);
+        const data = await reader.source.read(stripOffset + table[0], table[table.length - 1] - table[0], signal);
+        return { table, data, base: table[0] };
+      })();
+      cached.catch(() => bands.delete(row));
+      bands.set(row, cached);
+      if (bands.size > 4) bands.delete(bands.keys().next().value!);
+    }
+    return cached;
+  };
+
+  return {
+    width,
+    height,
+    tileWidth: columnsPerTile * intervalWidth,
+    tileHeight: rowsPerTile * mcuHeight,
+    tilesAcross: Math.ceil(across / columnsPerTile),
+    tilesDown: Math.ceil(rows / rowsPerTile),
+    async readTile(col, row, signal) {
+      if (col < 0 || row < 0 || col * columnsPerTile >= across || row * rowsPerTile >= rows) return null;
+      const { table, data, base: bandStart } = await band(row, signal);
+      const c0 = col * columnsPerTile;
+      const c1 = Math.min(across, c0 + columnsPerTile);
+      const r1 = Math.min(rows - row * rowsPerTile, rowsPerTile);
+      const parts: Uint8Array[] = [];
+      let restart = 0;
+      for (let r = 0; r < r1; r++) {
+        for (let c = c0; c < c1; c++) {
+          const i = r * across + c;
+          let end = table[i + 1] - bandStart;
+          // Drop the stored RSTn / EOI that ends the interval; ours are renumbered below.
+          if (data[end - 2] === 0xff && (data[end - 1] & 0xf8) === 0xd0) end -= 2;
+          else if (data[end - 2] === 0xff && data[end - 1] === 0xd9) end -= 2;
+          if (parts.length) parts.push(Uint8Array.of(0xff, 0xd0 + (restart++ & 7)));
+          parts.push(data.subarray(table[i] - bandStart, end));
+        }
+      }
+      const tileWidth = (c1 - c0) * intervalWidth;
+      const tileHeight = r1 * mcuHeight;
+      const header = jpeg.header.slice();
+      header[jpeg.sof + 5] = tileHeight >> 8;
+      header[jpeg.sof + 6] = tileHeight & 255;
+      header[jpeg.sof + 7] = tileWidth >> 8;
+      header[jpeg.sof + 8] = tileWidth & 255;
+      parts.unshift(header);
+      parts.push(Uint8Array.of(0xff, 0xd9));
+      const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+      let at = 0;
+      for (const p of parts) {
+        out.set(p, at);
+        at += p.length;
+      }
+      return { ...base, data: out, width: tileWidth, height: tileHeight };
+    },
+  };
 }
 
 function first(entry: Entry | undefined, fallback: number): number {
@@ -212,13 +372,19 @@ async function describe(reader: TiffReader, ifd: Ifd, signal?: AbortSignal): Pro
   const width = first(e.get(Tag.ImageWidth), 0);
   const height = first(e.get(Tag.ImageLength), 0);
   const tiled = e.has(Tag.TileOffsets);
+  const ndpi = tiled ? undefined : await describeNdpi(reader, ifd, width, height, signal);
   return {
+    ndpi,
     ifd,
     width,
     height,
     tiled,
-    tileWidth: tiled ? first(e.get(Tag.TileWidth), width) : width,
-    tileHeight: tiled ? first(e.get(Tag.TileLength), height) : Math.min(first(e.get(Tag.RowsPerStrip), height), height),
+    tileWidth: tiled ? first(e.get(Tag.TileWidth), width) : ndpi ? ndpi.columnsPerTile * ndpi.intervalWidth : width,
+    tileHeight: tiled
+      ? first(e.get(Tag.TileLength), height)
+      : ndpi
+        ? ndpi.rowsPerTile * ndpi.mcuHeight
+        : Math.min(first(e.get(Tag.RowsPerStrip), height), height),
     description: await reader.stringOf(e.get(Tag.ImageDescription), 64 * 1024, signal),
     subfileType: first(e.get(Tag.NewSubfileType), 0),
   };
@@ -238,6 +404,7 @@ function makeImage(reader: TiffReader, info: ImageInfo): TiledImage {
   const tablesEntry = e.get(Tag.JPEGTables);
   let tables: Promise<Uint8Array> | undefined;
   const { width, height, tileWidth, tileHeight } = info;
+  if (info.ndpi) return makeNdpiImage(reader, info.ndpi, { codec, samplesPerPixel, bitsPerSample, photometric }, width, height);
   const tilesAcross = Math.ceil(width / tileWidth);
   const tilesDown = Math.ceil(height / tileHeight);
 

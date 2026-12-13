@@ -1,6 +1,7 @@
 # wsi-preview
 
 Client-side previews of whole-slide pathology images. No server, no upload, no dependencies.
+Plus full deep zoom through [OpenSeadragon](#deep-zoom-with-openseadragon), still without a tile server.
 
 Whole-slide images are pyramids: the same slide stored at several resolutions, cut into
 tiles, with an index of where every tile lives. `wsi-preview` reads that index and the
@@ -17,7 +18,7 @@ from any static host.
 | --- | --- | --- |
 | Aperio SVS | `.svs` | levels, thumbnail, label, macro, MPP / magnification |
 | Pyramidal TIFF / OME-TIFF | `.tif`, `.tiff`, `.ome.tif` | pyramids in the IFD chain or in SubIFDs; BigTIFF |
-| Hamamatsu NDPI | `.ndpi` | levels and macro; files under 4 GB |
+| Hamamatsu NDPI | `.ndpi` | levels (cut into tiles at the JPEG restart markers) and macro; files under 4 GB |
 | Philips TIFF | `.tiff` | levels padded to whole tiles, sparse levels, macro |
 | Ventana BIF | `.bif` | main image pyramid, label and thumbnail (no tile stitching / ROI metadata) |
 | Leica SCN | `.scn` | largest tissue region as the preview, other regions and the macro as extra images; fluorescence channels composited in their colours with auto-contrast |
@@ -100,6 +101,33 @@ slide.metadata;                          // { vendor, mpp, magnification, proper
 const tile = await slide.levels[0].readTile(10, 4); // raw bytes of one tile
 const label = await renderAssociated(slide, 'label');
 ```
+
+## Deep zoom with OpenSeadragon
+
+`wsi-preview/openseadragon` turns an opened slide into an [OpenSeadragon](https://openseadragon.github.io/)
+tile source. OpenSeadragon asks for the tiles in view; each one is read from the slide's own
+pyramid (from the `File`, or over HTTP Range) and decoded in the browser. There is no tile
+server and no conversion step. Requires OpenSeadragon 5 or later (not bundled: pass it in).
+
+```ts
+import OpenSeadragon from 'openseadragon';
+import { openSlide } from 'wsi-preview';
+import { createTileSource } from 'wsi-preview/openseadragon';
+
+const slide = await openSlide(input.files); // or a URL, or DICOM instances
+OpenSeadragon({
+  element: document.getElementById('viewer'),
+  tileSources: [createTileSource(OpenSeadragon, slide)],
+});
+```
+
+Works with every format in the table: non power-of-two pyramids (Aperio 1/4/16), Philips
+padded levels, Leica fluorescence (channels composited per tile with one contrast setting
+for the whole slide), DICOM, and NDPI, whose levels are single JPEGs that get cut into
+tiles at their restart markers. NDPI tiles are read in bands of rows, so a view of an NDPI
+slide reads a few MB more than the same view of a tiled format.
+
+Option: `background` (colour behind missing tiles; white, or black for fluorescence).
 
 ### Options
 
