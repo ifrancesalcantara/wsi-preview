@@ -1,5 +1,7 @@
 # wsi-preview
 
+[![npm](https://img.shields.io/npm/v/wsi-preview)](https://www.npmjs.com/package/wsi-preview)
+
 Client-side previews of whole-slide pathology images. No server, no upload, no dependencies.
 Plus full deep zoom through [OpenSeadragon](#deep-zoom-with-openseadragon), still without a tile server.
 
@@ -260,14 +262,24 @@ Fixtures are written by independent libraries (tifffile, Pillow), and the synthe
 writers are checked against tifffile and pydicom, so the reader is not only tested
 against itself.
 
+## Releasing
+
+```bash
+npm version patch        # or minor / major: bumps package.json and tags vX.Y.Z
+git push --follow-tags
+```
+
+The tag starts `.github/workflows/release.yml`, which runs the typecheck, tests and build
+and publishes to npm with [provenance](https://docs.npmjs.com/generating-provenance-statements).
+It authenticates through npm [trusted publishing](https://docs.npmjs.com/trusted-publishers),
+so no npm token or one-time code is needed.
+
 ## Not yet
 
 - MIRAX (`.mrxs`), Philips iSyntax, Zeiss CZI (a clear `UNSUPPORTED_FORMAT` error for now).
 - NDPI files over 4 GB.
 - Philips padding is not cropped yet, so the slide sits in a corner of the top level.
 - 16-bit samples, and fluorescence in formats other than Leica SCN.
-- Deep zoom. The tile API (`level.readTile`) is designed for it, so a viewer such as
-  OpenSeadragon can use it as a tile source without a tile server.
 
 ## License
 
