@@ -1,0 +1,44 @@
+name: Release
+
+# Publishes to npm when a version tag is pushed:
+#   npm version patch   # bumps package.json and creates the tag v0.1.1
+#   git push --follow-tags
+#
+# Authentication is npm trusted publishing (OIDC): no token or one-time code is
+# stored anywhere. The package's npm settings must list this repository and this
+# workflow file (release.yml) as a trusted publisher.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  id-token: write # OIDC token for npm trusted publishing and provenance
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@11
+      - name: Check that the tag matches package.json
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $version"
+            exit 1
+          fi
+      - run: npm ci
+      # prepublishOnly runs typecheck, tests and build before the upload.
+      - run: npm publish --provenance --access public
